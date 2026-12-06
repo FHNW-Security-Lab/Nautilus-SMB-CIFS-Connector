@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=SMB / DFS Share Manager
+GenericName=Network Share Manager
+Comment=Connect to Windows SMB and DFS shares via Linux kernel CIFS
+Exec=@BINDIR@/nautilus-smb-gui
+Icon=folder-remote
+Terminal=false
+Categories=Network;FileTransfer;GNOME;GTK;
+Keywords=smb;cifs;dfs;network;share;mount;nautilus;files;
+StartupNotify=true
+StartupWMClass=io.github.nautilus_smb

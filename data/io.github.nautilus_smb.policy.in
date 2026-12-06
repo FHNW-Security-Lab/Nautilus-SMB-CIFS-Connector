@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Nautilus SMB/DFS Share Manager</vendor>
+  <vendor_url>https://github.com/FHNW-Security-Lab/Nautilus-SMB-CIFS-Connector</vendor_url>
+
+  <action id="io.github.nautilus-smb.mount">
+    <description>Mount an SMB/DFS network share</description>
+    <message>Authentication is required to mount an SMB/DFS network share</message>
+    <icon_name>folder-remote</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@LIBEXECDIR@/nautilus-smb-helper</annotate>
+  </action>
+
+  <action id="io.github.nautilus-smb.umount">
+    <description>Disconnect your own mounted SMB/DFS network share</description>
+    <message>Disconnect a user-owned SMB/DFS network share</message>
+    <icon_name>media-eject</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@LIBEXECDIR@/nautilus-smb-umount-helper</annotate>
+  </action>
+</policyconfig>

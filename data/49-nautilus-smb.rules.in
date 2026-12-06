@@ -1,0 +1,13 @@
+// Scoped Polkit rule enabling silent background auto-connect and single-step
+// SMB mounting without an extra local admin prompt for active local sudo/wheel users.
+// Note: disconnecting your own SMB/DFS share is always allowed without superuser
+// via the dedicated io.github.nautilus-smb.umount policy action.
+// Skip this mount rule with `./install.sh --require-admin-prompt`.
+polkit.addRule(function(action, subject) {
+    if (action.id === "io.github.nautilus-smb.mount" &&
+        subject.local &&
+        subject.active &&
+        (subject.isInGroup("sudo") || subject.isInGroup("wheel"))) {
+        return polkit.Result.YES;
+    }
+});

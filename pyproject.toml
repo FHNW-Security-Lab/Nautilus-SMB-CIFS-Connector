@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nautilus-smb"
+version = "0.1.0"
+description = "Nautilus extension, native GTK4/Libadwaita GUI, and silent event-driven auto-connect daemon for kernel CIFS/DFS SMB mounts"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+
+[project.urls]
+Homepage = "https://github.com/FHNW-Security-Lab/Nautilus-SMB-CIFS-Connector"
+Repository = "https://github.com/FHNW-Security-Lab/Nautilus-SMB-CIFS-Connector"
+
+[project.scripts]
+nautilus-smb-gui = "nautilus_smb.cli:main"
+nautilus-smb-automount = "nautilus_smb.daemon:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,15 @@
+[Unit]
+Description=Nautilus SMB/DFS Silent Auto-Connect Service
+Documentation=https://github.com/FHNW-Security-Lab/Nautilus-SMB-CIFS-Connector
+PartOf=graphical-session.target
+After=graphical-session.target network.target
+
+[Service]
+Type=simple
+ExecStart=@BINDIR@/nautilus-smb-automount
+Restart=on-failure
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=graphical-session.target
