@@ -30,7 +30,7 @@ When opening an SMB share (`smb://server.example.com/Share`) directly in GNOME F
   - Right-click anywhere in Files → **SMB / DFS Shares** (quick-connect saved servers, Add Server, Share Manager, Diagnostics)
   - Right-click any mounted CIFS folder → **Disconnect SMB Share**
   - Right-click → **Properties** inside any mounted share to view the **resolved DFS backend server**, SMB version, and mount root.
-  - Mounts under `~/.local/share/nautilus-smb/mounts/<id>` and links cleanly at `~/Network/<ShareName>` (accessible by Snap/Flatpak apps as well as native apps) without adding sidebar bookmarks or drive-icon clutter.
+  - Exposes one clean user-owned `bindfs` mount at `~/Network/<ShareName>` over the hidden `~/.local/share/nautilus-smb/mounts/<id>` CIFS mount (accessible by Snap/Flatpak apps as well as native apps) with passwordless eject and without adding sidebar bookmarks or dozens of DFS drive icons.
 
 ## Security Model
 
@@ -41,21 +41,34 @@ When opening an SMB share (`smb://server.example.com/Share`) directly in GNOME F
 
 ## Installation
 
-### Option A: Build & Install the `.deb` Package (Recommended)
+### Option A: Download & Install the Pre-Built `.deb` Package (Recommended)
+
+Download the latest `.deb` package from the [GitHub Releases](https://github.com/FHNW-Security-Lab/Nautilus-SMB-CIFS-Connector/releases/latest) page, or fetch and install `v0.1.0` directly from the terminal:
 
 ```bash
-chmod +x build-deb.sh
-./build-deb.sh
-sudo apt install ./dist/nautilus-smb_0.1.0_all.deb
+curl -LO https://github.com/FHNW-Security-Lab/Nautilus-SMB-CIFS-Connector/releases/download/v0.1.0/nautilus-smb_0.1.0_all.deb
+sudo apt install ./nautilus-smb_0.1.0_all.deb
 ```
 
-Uninstall cleanly anytime with:
+`apt` automatically installs all required dependencies (`cifs-utils`, `keyutils`, `bindfs`, `python3-nautilus`, GTK4/Libadwaita, and `libsecret`), enables the event-driven background auto-connect user service, and reloads Files (Nautilus).
+
+To upgrade later, download the newer `.deb` and run `sudo apt install ./nautilus-smb_<version>_all.deb`.  
+To uninstall cleanly anytime:
 
 ```bash
 sudo apt remove nautilus-smb
 ```
 
-### Option B: Install Directly from Source
+### Option B: Build the `.deb` Package from Source
+
+```bash
+git clone https://github.com/FHNW-Security-Lab/Nautilus-SMB-CIFS-Connector.git
+cd Nautilus-SMB-CIFS-Connector
+./build-deb.sh
+sudo apt install ./dist/nautilus-smb_0.1.0_all.deb
+```
+
+### Option C: Install Directly from Source
 
 ```bash
 chmod +x install.sh uninstall.sh
@@ -63,9 +76,9 @@ chmod +x install.sh uninstall.sh
 ```
 
 Options:
-- `./install.sh --require-admin-prompt` — Do not install the scoped Polkit rule; prompt for a local admin password per mount session (note: disables silent background auto-connect unless already authorized).
+- `./install.sh --require-admin-prompt` — Do not install the scoped Polkit mount rule; prompt for a local admin password per mount session (disconnecting your own shares still works without superuser).
 - `./install.sh --no-automount` — Install only the Nautilus extension and GUI without the background auto-connect service.
-- `./install.sh --skip-apt` — Skip automatic `apt-get` installation of `cifs-utils`, `keyutils`, and `python3-nautilus`.
+- `./install.sh --skip-apt` — Skip automatic `apt-get` installation of `cifs-utils`, `keyutils`, `bindfs`, and `python3-nautilus`.
 
 ## Usage
 
