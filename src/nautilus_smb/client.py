@@ -99,12 +99,16 @@ def _find_fusermount() -> str | None:
     return shutil.which("fusermount3") or shutil.which("fusermount")
 
 
-def _mount_bindfs(source: str, target: str) -> tuple[bool, str]:
+def _mount_bindfs(source: str, target: str, *, read_only: bool = False) -> tuple[bool, str]:
     """Expose a hidden CIFS mount as ONE single user-owned FUSE mount in Nautilus.
 
     Because `source` lives under `~/.local/...`, GLib hides all 100+ kernel DFS
     submounts, while `target` (e.g. `~/Network/<Name>`) appears as ONE visible
     mount in Nautilus's sidebar whose native eject button works without root.
+    On read-write mounts, `--perms=ud+w` restores owner write permission on
+    directories where Windows sets DOS ATTR_READONLY for `desktop.ini` icons
+    (without altering regular file bits; real NTFS ACLs are still enforced by
+    the SMB server).
     """
     if not target or target == source:
         return False, ""
@@ -129,9 +133,16 @@ def _mount_bindfs(source: str, target: str) -> tuple[bool, str]:
     except OSError as exc:
         return False, str(exc)
 
+    cmd = [bindfs, "--no-allow-other"]
+    if read_only:
+        cmd.append("-r")
+    else:
+        cmd.append("--perms=ud+w")
+    cmd.extend([source, target])
+
     try:
         proc = subprocess.run(
-            [bindfs, "--no-allow-other", source, target],
+            cmd,
             capture_output=True,
             text=True,
             timeout=15,
@@ -399,7 +410,7 @@ class SmbClient:
         visible_path = mount_point
         shortcut = profile.shortcut_path()
         if shortcut:
-            ok_bindfs, _err = _mount_bindfs(mount_point, shortcut)
+            ok_bindfs, _err = _mount_bindfs(mount_point, shortcut, read_only=profile.read_only)
             if ok_bindfs:
                 visible_path = shortcut
             elif _ensure_shortcut_symlink(shortcut, mount_point):

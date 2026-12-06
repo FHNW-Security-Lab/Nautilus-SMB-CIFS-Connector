@@ -270,6 +270,10 @@ def build_mount_options(
         opts.append("soft")
     if read_only:
         opts.append("ro")
+    else:
+        # Delegate authorization to real SMB/NTFS server ACLs so Windows folders
+        # carrying DOS ATTR_READONLY (e.g. for desktop.ini custom icons) remain writable.
+        opts.append("noperm")
     if mfsymlinks:
         opts.append("mfsymlinks")
 

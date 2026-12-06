@@ -119,10 +119,20 @@ class TestHelperSecurity(unittest.TestCase):
         self.assertIn("gid=1000", opts)
         self.assertIn("noserverino", opts)
         self.assertIn("soft", opts)
+        self.assertIn("noperm", opts)
         self.assertIn("iocharset=utf8", opts)
         self.assertIn("echo_interval=10", opts)
         self.assertIn("closetimeo=1", opts)
         self.assertFalse(any(o.startswith("vers=") for o in opts))
+
+        ro_opts = build_mount_options(
+            caller_uid=1000,
+            caller_gid=1000,
+            creds_path="/run/nautilus-smb-xyz/credentials",
+            read_only=True,
+        )
+        self.assertIn("ro", ro_opts)
+        self.assertNotIn("noperm", ro_opts)
 
     def test_build_mount_options_krb5_sets_cruid(self) -> None:
         opts = build_mount_options(
