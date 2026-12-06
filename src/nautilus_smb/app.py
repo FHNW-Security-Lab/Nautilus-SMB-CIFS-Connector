@@ -27,7 +27,7 @@ from .models import (
     parse_smb_url,
     suggest_mount_point,
 )
-from .mounts import list_cifs_mounts
+from .mounts import is_bindfs_mounted, list_bindfs_projections, list_cifs_mounts
 
 _SECURITY_LABELS = [
     "Username & Password (Auto)",
@@ -294,8 +294,8 @@ class ConnectDialog(Adw.Dialog):
         )
 
         self._hide_dfs_row = Adw.SwitchRow(
-            title="Hide DFS submounts from sidebar",
-            subtitle="Prevents dozens of DFS subfolder mount icons; exposes one clean folder",
+            title="Show single mount in Files sidebar",
+            subtitle="Hides dozens of DFS subfolder mount icons and allows ejecting without superuser",
         )
         self._hide_dfs_row.set_active(profile.hide_dfs_mounts)
         adv_expander.add_row(self._hide_dfs_row)
@@ -612,6 +612,7 @@ class ShareManagerWindow(Adw.ApplicationWindow):
         self._mount_rows.clear()
 
         all_mounts = list_cifs_mounts()
+        bindfs_projs = list_bindfs_projections()
         mounts_by_point: dict[str, MountInfo] = {m.mount_point: m for m in all_mounts}
         submount_counts: dict[str, int] = {}
         for m in all_mounts:
@@ -638,7 +639,7 @@ class ShareManagerWindow(Adw.ApplicationWindow):
                 live = mounts_by_point.get(eff_mp) or mounts_by_point.get(vis_mp)
                 sub_count = submount_counts.get(live.mount_point, 0) if live else 0
                 self._profiles_group.add(
-                    self._build_profile_row(profile, live, sub_count)
+                    self._build_profile_row(profile, live, sub_count, bindfs_projs)
                 )
 
         roots = [m for m in all_mounts if not m.is_submount]
@@ -665,6 +666,7 @@ class ShareManagerWindow(Adw.ApplicationWindow):
         profile: ShareProfile,
         live: MountInfo | None,
         dfs_submounts: int,
+        bindfs_projs: dict[str, str],
     ) -> Adw.ActionRow:
         meta_parts: list[str] = []
         if profile.security == "krb5":
@@ -677,7 +679,10 @@ class ShareManagerWindow(Adw.ApplicationWindow):
         meta_suffix = f" • {' • '.join(meta_parts)}" if meta_parts else ""
         shortcut = profile.shortcut_path()
         use_shortcut = bool(
-            live and shortcut and shortcut != live.mount_point and os.path.islink(shortcut)
+            live
+            and shortcut
+            and shortcut != live.mount_point
+            and (is_bindfs_mounted(shortcut, projections=bindfs_projs) or os.path.islink(shortcut))
         )
         if live:
             dfs_text = f" • {dfs_submounts} DFS link(s)" if dfs_submounts else ""

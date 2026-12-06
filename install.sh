@@ -75,7 +75,7 @@ echo "==> Installing Nautilus SMB/DFS Share Manager for user: $TARGET_USER"
 
 if [[ "$SKIP_APT" == false ]]; then
     MISSING_PKGS=()
-    for pkg in cifs-utils keyutils python3-nautilus; do
+    for pkg in cifs-utils keyutils bindfs python3-nautilus; do
         if ! dpkg -s "$pkg" >/dev/null 2>&1; then
             MISSING_PKGS+=("$pkg")
         fi
@@ -86,7 +86,7 @@ if [[ "$SKIP_APT" == false ]]; then
         run_root apt-get update
         run_root apt-get install -y "${MISSING_PKGS[@]}"
     else
-        echo "==> Required apt packages (cifs-utils, keyutils, python3-nautilus) already installed."
+        echo "==> Required apt packages (cifs-utils, keyutils, bindfs, python3-nautilus) already installed."
     fi
 fi
 

@@ -212,10 +212,27 @@ def check_dns_and_port(url: str, timeout: float = 2.5) -> list[DiagnosticItem]:
     return items
 
 
+def check_bindfs() -> DiagnosticItem:
+    bindfs = _which_any("bindfs")
+    fusermount = _which_any("fusermount3", "fusermount")
+    if bindfs and fusermount:
+        return DiagnosticItem(
+            title="Single-mount view (bindfs + fuse3)",
+            status="ok",
+            detail=f"Installed ({bindfs}): shows 1 clean mount in Files sidebar and enables passwordless eject.",
+        )
+    return DiagnosticItem(
+        title="Single-mount view (bindfs + fuse3)",
+        status="warn",
+        detail="bindfs not installed. Install with: sudo apt install bindfs (or install the .deb package).",
+    )
+
+
 def run_diagnostics(url: str) -> list[DiagnosticItem]:
     """Run full environment + network diagnostics for a share URL."""
     results = [
         check_cifs_utils(),
+        check_bindfs(),
         check_keyutils_dfs(),
         check_helper_installation(),
     ]

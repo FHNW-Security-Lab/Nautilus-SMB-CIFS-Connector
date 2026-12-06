@@ -8,6 +8,7 @@ from nautilus_smb.mounts import (
     find_mount_for_path,
     find_root_mount_for_path,
     get_unmount_order,
+    parse_bindfs_projections,
     parse_mountinfo,
     unescape_mountinfo_field,
 )
@@ -61,6 +62,38 @@ class TestMountinfoParser(unittest.TestCase):
             points.index("/home/alice/Network/Work-Data/Dept A/Deep Link"),
             points.index("/home/alice/Network/Work-Data/Dept A"),
         )
+
+    def test_bindfs_projection_maps_to_hidden_dfs_submount(self) -> None:
+        sample = (
+            "412 29 0:68 / /home/alice/.local/share/nautilus-smb/mounts/work rw - cifs //files.corp.example.com/Data rw,vers=3.1.1,noserverino\n"
+            r"413 412 0:69 / /home/alice/.local/share/nautilus-smb/mounts/work/Dept\040A rw - cifs //filesrv01.corp.example.com/DeptA$ rw,vers=3.1.1,noserverino"
+            "\n"
+            "500 29 0:75 / /home/alice/Network/Work-Data rw,nosuid,nodev - fuse.bindfs /home/alice/.local/share/nautilus-smb/mounts/work rw,user_id=1000,group_id=1000\n"
+        )
+        mounts = parse_mountinfo(sample)
+        projs = parse_bindfs_projections(sample)
+        self.assertEqual(
+            projs,
+            {"/home/alice/Network/Work-Data": "/home/alice/.local/share/nautilus-smb/mounts/work"},
+        )
+
+        # Browsing through the single visible bindfs mount resolves to the exact hidden DFS target!
+        deepest = find_mount_for_path(
+            "/home/alice/Network/Work-Data/Dept A/report.pdf",
+            mounts=mounts,
+            projections=projs,
+        )
+        self.assertIsNotNone(deepest)
+        self.assertEqual(deepest.source, "//filesrv01.corp.example.com/DeptA$")
+        self.assertTrue(deepest.is_submount)
+
+        root = find_root_mount_for_path(
+            "/home/alice/Network/Work-Data/Dept A/report.pdf",
+            mounts=mounts,
+            projections=projs,
+        )
+        self.assertIsNotNone(root)
+        self.assertEqual(root.source, "//files.corp.example.com/Data")
 
 
 if __name__ == "__main__":

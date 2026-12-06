@@ -13,7 +13,9 @@ When opening an SMB share (`smb://server.example.com/Share`) directly in GNOME F
 ## Features
 
 - **Kernel CIFS/SMB3 Mounting (`mount -t cifs`)**: Native multi-hop Windows DFS referral chasing with `noserverino` (prevents cross-server inode collisions), `iocharset=utf8`, and `soft` + `echo_interval=10` (fast dead-link detection).
-- **No Sidebar Mount Spam or Unwanted Bookmarks**: Kernel CIFS mounts are placed under `~/.local/share/nautilus-smb/mounts/<id>` (hidden from GLib's `g_unix_mount_entry_guess_should_display` so dozens of kernel DFS submounts never flood the Nautilus sidebar) and exposed via **one clean folder symlink** (`~/Network/<Name>`), without modifying your Nautilus bookmarks.
+- **Single Clean Sidebar Mount (No 100 DFS Mounts, No Bookmarks, Passwordless Eject)**:
+  - The kernel CIFS/DFS tree mounts at `~/.local/share/nautilus-smb/mounts/<id>` (hidden from GLib's sidebar list so 100+ kernel DFS subfolder mounts never clutter Files).
+  - A user-owned `bindfs` (FUSE3) view mounts at `~/Network/<Name>`, showing **only the 1 main mount** in Nautilus's sidebar (without touching `~/.config/gtk-3.0/bookmarks`) — and clicking Nautilus's native eject button (`▲`) unmounts cleanly **without superuser**, while the background daemon silently cleans up the hidden CIFS backing mount.
 - **Multiple Servers & Per-Server Credentials**: Store as many SMB/DFS servers as you want. Every server keeps its own address, mount folder, username/domain, SMB options, and encrypted password in **GNOME Keyring** (`libsecret`). No server addresses are pre-stored.
 - **Silent, Zero-Load Event-Driven Auto-Connect & Clean Offline Detach**:
   - Runs as a lightweight systemd user service (`nautilus-smb-automount.service`) with **no polling timer** (0% CPU while idle).

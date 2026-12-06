@@ -41,7 +41,9 @@ from nautilus_smb.config import ProfileStore  # noqa: E402
 from nautilus_smb.mounts import (  # noqa: E402
     find_mount_for_path,
     find_root_mount_for_path,
+    is_bindfs_mounted,
     is_mounted,
+    list_bindfs_projections,
     list_cifs_mounts,
 )
 
@@ -137,6 +139,7 @@ class NautilusSmbMenuProvider(GObject.GObject, Nautilus.MenuProvider):
         top.set_submenu(submenu)
 
         mounts = list_cifs_mounts()
+        projs = list_bindfs_projections()
         profiles = self._store.load()
 
         for prof in profiles[:8]:
@@ -147,7 +150,11 @@ class NautilusSmbMenuProvider(GObject.GObject, Nautilus.MenuProvider):
                 shortcut = prof.shortcut_path()
                 open_path = (
                     shortcut
-                    if (shortcut and shortcut != mounted_mp and os.path.islink(shortcut))
+                    if (
+                        shortcut
+                        and shortcut != mounted_mp
+                        and (is_bindfs_mounted(shortcut, projections=projs) or os.path.islink(shortcut))
+                    )
                     else mounted_mp
                 )
                 item = Nautilus.MenuItem(
@@ -248,11 +255,12 @@ class NautilusSmbPropertiesProvider(GObject.GObject, Nautilus.PropertiesModelPro
             return []
 
         mounts = list_cifs_mounts()
-        active = find_mount_for_path(path, mounts=mounts)
+        projs = list_bindfs_projections()
+        active = find_mount_for_path(path, mounts=mounts, projections=projs)
         if active is None:
             return []
 
-        root = find_root_mount_for_path(path, mounts=mounts) or active
+        root = find_root_mount_for_path(path, mounts=mounts, projections=projs) or active
         opts = active.options_dict
 
         section = Gio.ListStore.new(item_type=Nautilus.PropertiesItem)

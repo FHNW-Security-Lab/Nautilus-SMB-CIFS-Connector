@@ -27,7 +27,7 @@ from typing import Callable
 
 from .client import SmbClient, can_mount_silently, can_unmount_silently
 from .models import MountInfo, ShareProfile
-from .mounts import is_mounted, list_cifs_mounts
+from .mounts import is_bindfs_mounted, is_mounted, list_bindfs_projections, list_cifs_mounts
 
 logger = logging.getLogger("nautilus_smb.daemon")
 
@@ -116,6 +116,46 @@ class AutoMountController:
         # any lightweight watchdog or server-reboot backoff timer is needed at all.
         self.has_monitored_mounts: bool = False
         self.has_dns_up_tcp_down: bool = False
+
+    def handle_external_eject(self, ejected_path: str) -> str:
+        """Clean up hidden backing CIFS mount when user clicks Nautilus's native eject button."""
+        if not ejected_path:
+            return "ignored"
+
+        prof = self.client.store.find_by_mount_point(ejected_path)
+        if prof is None or not prof.hide_dfs_mounts:
+            return "ignored"
+
+        shortcut = prof.shortcut_path()
+        hidden = prof.hidden_mount_point()
+        if not shortcut or ejected_path != shortcut:
+            return "ignored"
+
+        # If frontend is still mounted, nothing was ejected.
+        if is_bindfs_mounted(shortcut):
+            return "still_mounted"
+
+        # If backing hidden CIFS mount is already gone, our own GUI/daemon handled it.
+        active_mounts = self._list_mounts()
+        if not is_mounted(hidden, mounts=active_mounts):
+            return "already_cleaned"
+
+        # User ejected the user-owned bindfs mount natively in Files -> clean up hidden CIFS
+        # and mark manual disconnect so the daemon respects the user's eject.
+        if not self._can_silent_umount():
+            self.client.store.mark_manual_disconnect(prof.id)
+            return "polkit_interactive_required"
+
+        res = self.client.unmount_path(
+            hidden,
+            lazy=True,
+            mark_manual=True,
+            non_interactive=True,
+        )
+        if res.ok:
+            logger.info("Cleaned up hidden CIFS mount '%s' after native Files eject.", prof.name)
+            return "cleaned_after_eject"
+        return "cleanup_failed"
 
     def reconcile_once(self) -> list[tuple[str, str]]:
         """Reconcile all saved profiles against current network/VPN/server reachability."""
@@ -303,6 +343,7 @@ class AutoMountDaemon:
         self._subscriptions: list[int] = []
         self._file_monitor = None
         self._net_monitor = None
+        self._volume_monitor = None
         self._system_bus = None
 
     def _schedule_reconcile(
@@ -472,6 +513,33 @@ class AutoMountDaemon:
             self._file_monitor.connect("changed", _on_cfg_changed)
         except Exception as exc:
             logger.debug("Config file monitor unavailable: %s", exc)
+
+        # 4. Watch native Files (Nautilus) sidebar eject events on user bindfs mounts.
+        try:
+            from gi.repository import GLib
+
+            self._volume_monitor = Gio.VolumeMonitor.get()
+
+            def _on_mount_removed(_mon, mount) -> None:
+                root = mount.get_root()
+                path = root.get_path() if root else None
+                if not path:
+                    return
+
+                def _delayed_cleanup() -> bool:
+                    threading.Thread(
+                        target=self.controller.handle_external_eject,
+                        args=(path,),
+                        daemon=True,
+                    ).start()
+                    return GLib.SOURCE_REMOVE
+
+                # Wait 1s so our own GUI/daemon two-layer unmount finishes first.
+                GLib.timeout_add_seconds(1, _delayed_cleanup)
+
+            self._volume_monitor.connect("mount-removed", _on_mount_removed)
+        except Exception as exc:
+            logger.debug("VolumeMonitor unavailable: %s", exc)
 
     def run(self) -> int:
         from gi.repository import GLib

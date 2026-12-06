@@ -324,6 +324,34 @@ class TestAutoMountController(unittest.TestCase):
         self.assertFalse(controller_off_vpn.has_monitored_mounts)
         self.assertFalse(controller_off_vpn.has_dns_up_tcp_down)
 
+    def test_native_nautilus_eject_cleans_up_hidden_cifs_mount(self) -> None:
+        self.store.upsert(self.prof_a)
+        hidden = self.prof_a.hidden_mount_point()
+        shortcut = self.prof_a.shortcut_path()
+        live = parse_mountinfo(f"10 1 0:50 / {hidden} rw - cifs //a.corp.example.com/Data rw\n")
+
+        controller = AutoMountController(
+            client=self.client,
+            reachability_probe=lambda _h, _p, _t: True,
+            can_silent_mount_fn=lambda: True,
+            list_mounts_fn=lambda: live,
+            offline_confirm_delay=0,
+        )
+        # User clicks native eject in Files -> bindfs at `shortcut` is gone while `hidden` CIFS remains.
+        outcome = controller.handle_external_eject(shortcut)
+        self.assertEqual(outcome, "cleaned_after_eject")
+        self.assertEqual(self.client.unmount_calls, [(hidden, True, True, True)])
+
+        # If hidden CIFS was already cleaned up by GUI/daemon, handler is a safe no-op.
+        controller_done = AutoMountController(
+            client=self.client,
+            reachability_probe=lambda _h, _p, _t: True,
+            can_silent_mount_fn=lambda: True,
+            list_mounts_fn=lambda: [],
+            offline_confirm_delay=0,
+        )
+        self.assertEqual(controller_done.handle_external_eject(shortcut), "already_cleaned")
+
 
 if __name__ == "__main__":
     unittest.main()

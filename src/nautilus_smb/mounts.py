@@ -10,6 +10,7 @@ from .models import MountInfo
 
 _OCTAL_ESCAPE_RE = re.compile(r"\\([0-7]{3})")
 _CIFS_FS_TYPES = frozenset({"cifs", "smb3"})
+_BINDFS_FS_TYPES = frozenset({"fuse.bindfs", "bindfs"})
 
 
 def unescape_mountinfo_field(value: str) -> str:
@@ -25,6 +26,49 @@ def _is_under_path(child: str, parent: str) -> bool:
     if parent_norm == "/":
         return child_norm.startswith("/")
     return child_norm.startswith(parent_norm + os.sep)
+
+
+def parse_bindfs_projections(text: str) -> dict[str, str]:
+    """Parse /proc/self/mountinfo and return {visible_mount_point: backing_source_path} for bindfs."""
+    projections: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        sep_idx = line.find(" - ")
+        if sep_idx == -1:
+            continue
+        left = line[:sep_idx].split(" ")
+        right = line[sep_idx + 3 :].split(" ")
+        if len(left) < 6 or len(right) < 3:
+            continue
+        fs_type = unescape_mountinfo_field(right[0])
+        if fs_type not in _BINDFS_FS_TYPES:
+            continue
+        mount_point = os.path.normpath(unescape_mountinfo_field(left[4]))
+        source = os.path.normpath(unescape_mountinfo_field(right[1]))
+        if os.path.isabs(source):
+            projections[mount_point] = source
+    return projections
+
+
+def list_bindfs_projections(mountinfo_path: str = "/proc/self/mountinfo") -> dict[str, str]:
+    """Read live fuse.bindfs {mount_point: source_dir} projections from /proc/self/mountinfo."""
+    try:
+        content = Path(mountinfo_path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    return parse_bindfs_projections(content)
+
+
+def is_bindfs_mounted(
+    mount_point: str,
+    projections: dict[str, str] | None = None,
+) -> bool:
+    """Return True if `mount_point` currently has an active fuse.bindfs mount."""
+    norm = os.path.normpath(os.path.abspath(os.path.expanduser(mount_point)))
+    projs = projections if projections is not None else list_bindfs_projections()
+    return norm in projs
 
 
 def parse_mountinfo(text: str) -> list[MountInfo]:
@@ -142,9 +186,26 @@ def _resolve_local_symlink_prefix(path: str, cifs_points: set[str]) -> str:
     return current
 
 
+def _map_bindfs_to_backing(path: str, projections: dict[str, str]) -> str:
+    """Translate a path under a fuse.bindfs projection to its hidden CIFS backing path."""
+    best_mp = ""
+    for mp in projections:
+        if path == mp or _is_under_path(path, mp):
+            if len(mp) > len(best_mp):
+                best_mp = mp
+    if not best_mp:
+        return path
+    source = projections[best_mp]
+    if path == best_mp:
+        return source
+    rel = os.path.relpath(path, best_mp)
+    return os.path.normpath(os.path.join(source, rel))
+
+
 def find_mount_for_path(
     path: str,
     mounts: list[MountInfo] | None = None,
+    projections: dict[str, str] | None = None,
 ) -> MountInfo | None:
     """Return the deepest CIFS mount (including DFS submounts) covering `path`."""
     if not path:
@@ -154,11 +215,18 @@ def find_mount_for_path(
         return None
 
     expanded = os.path.normpath(os.path.abspath(os.path.expanduser(path)))
+    projs = projections if projections is not None else (list_bindfs_projections() if mounts is None else {})
+    mapped = _map_bindfs_to_backing(expanded, projs)
     cifs_points = {m.mount_point for m in active}
-    resolved = _resolve_local_symlink_prefix(expanded, cifs_points)
+    resolved = _resolve_local_symlink_prefix(mapped, cifs_points)
+
+    candidates = []
+    for c in (mapped, resolved, expanded):
+        if c not in candidates:
+            candidates.append(c)
 
     best: MountInfo | None = None
-    for norm in (expanded,) if resolved == expanded else (resolved, expanded):
+    for norm in candidates:
         for m in active:
             if norm == m.mount_point or _is_under_path(norm, m.mount_point):
                 if best is None or len(m.mount_point) > len(best.mount_point):
@@ -171,6 +239,7 @@ def find_mount_for_path(
 def find_root_mount_for_path(
     path: str,
     mounts: list[MountInfo] | None = None,
+    projections: dict[str, str] | None = None,
 ) -> MountInfo | None:
     """Return the top-level CIFS mount containing `path`."""
     if not path:
@@ -181,11 +250,18 @@ def find_root_mount_for_path(
         return None
 
     expanded = os.path.normpath(os.path.abspath(os.path.expanduser(path)))
+    projs = projections if projections is not None else (list_bindfs_projections() if mounts is None else {})
+    mapped = _map_bindfs_to_backing(expanded, projs)
     cifs_points = {m.mount_point for m in active}
-    resolved = _resolve_local_symlink_prefix(expanded, cifs_points)
+    resolved = _resolve_local_symlink_prefix(mapped, cifs_points)
+
+    candidates = []
+    for c in (mapped, resolved, expanded):
+        if c not in candidates:
+            candidates.append(c)
 
     best: MountInfo | None = None
-    for norm in (expanded,) if resolved == expanded else (resolved, expanded):
+    for norm in candidates:
         for m in roots:
             if norm == m.mount_point or _is_under_path(norm, m.mount_point):
                 if best is None or len(m.mount_point) > len(best.mount_point):

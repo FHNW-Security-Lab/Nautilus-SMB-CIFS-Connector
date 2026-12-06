@@ -144,7 +144,7 @@ Priority: optional
 Architecture: all
 Installed-Size: ${INSTALLED_SIZE}
 Maintainer: FHNW Security Lab <security-lab@example.com>
-Depends: python3 (>= 3.10), cifs-utils, keyutils, pkexec | policykit-1, polkitd | policykit-1, python3-gi, python3-nautilus, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-secret-1
+Depends: python3 (>= 3.10), cifs-utils, keyutils, bindfs, pkexec | policykit-1, polkitd | policykit-1, python3-gi, python3-nautilus, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-secret-1
 Recommends: gnome-keyring
 Description: Nautilus plugin and graphical manager for kernel CIFS/DFS SMB shares
  Integrates Linux kernel CIFS/SMB3 mounting into GNOME Files (Nautilus 4.x)
