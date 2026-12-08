@@ -99,6 +99,29 @@ def _find_fusermount() -> str | None:
     return shutil.which("fusermount3") or shutil.which("fusermount")
 
 
+def ensure_trackerignore(directory: str) -> None:
+    """Create a .trackerignore marker inside dedicated mount parent directories.
+
+    Prevents GNOME's file indexer (localsearch-3 / Tracker) from crawling remote
+    SMB/FUSE mounts, avoiding unnecessary VPN traffic and FUSE suspend deadlocks.
+    Never writes into $HOME itself.
+    """
+    if not directory:
+        return
+    try:
+        norm = os.path.normpath(os.path.abspath(os.path.expanduser(directory)))
+        home = os.path.normpath(os.path.abspath(os.path.expanduser("~")))
+        if norm in (home, "/", "/run", "/run/media", "/media"):
+            return
+        os.makedirs(norm, exist_ok=True)
+        marker = os.path.join(norm, ".trackerignore")
+        if not os.path.exists(marker):
+            with open(marker, "a", encoding="utf-8"):
+                pass
+    except OSError:
+        pass
+
+
 def _mount_bindfs(source: str, target: str, *, read_only: bool = False) -> tuple[bool, str]:
     """Expose a hidden CIFS mount as ONE single user-owned FUSE mount in Nautilus.
 
@@ -122,7 +145,9 @@ def _mount_bindfs(source: str, target: str, *, read_only: bool = False) -> tuple
         return True, ""
 
     try:
-        os.makedirs(os.path.dirname(target), exist_ok=True)
+        parent = os.path.dirname(target)
+        os.makedirs(parent, exist_ok=True)
+        ensure_trackerignore(parent)
         if os.path.islink(target):
             os.unlink(target)
         if os.path.exists(target):
@@ -205,7 +230,9 @@ def _ensure_shortcut_symlink(shortcut: str, target: str) -> bool:
     if not shortcut or shortcut == target:
         return False
     try:
-        os.makedirs(os.path.dirname(shortcut), exist_ok=True)
+        parent = os.path.dirname(shortcut)
+        os.makedirs(parent, exist_ok=True)
+        ensure_trackerignore(parent)
         if os.path.islink(shortcut):
             if os.readlink(shortcut) == target:
                 return True

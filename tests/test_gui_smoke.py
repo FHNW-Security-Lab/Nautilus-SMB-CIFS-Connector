@@ -57,6 +57,26 @@ class TestGuiAndPackagingSmoke(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, f"{script} syntax error: {proc.stderr}")
 
+        sleep_hook = REPO_ROOT / "data" / "nautilus-smb-sleep.sh.in"
+        proc_sh = subprocess.run(["sh", "-n", str(sleep_hook)], capture_output=True, text=True, check=False)
+        self.assertEqual(proc_sh.returncode, 0, f"sleep hook syntax error: {proc_sh.stderr}")
+
+    def test_ensure_trackerignore_skips_home_dir(self) -> None:
+        import os
+        import tempfile
+        from nautilus_smb.client import ensure_trackerignore
+
+        with tempfile.TemporaryDirectory() as td:
+            sub = os.path.join(td, "Network")
+            ensure_trackerignore(sub)
+            self.assertTrue(os.path.isfile(os.path.join(sub, ".trackerignore")))
+
+        home = os.path.expanduser("~")
+        home_marker = os.path.join(home, ".trackerignore")
+        existed_before = os.path.exists(home_marker)
+        ensure_trackerignore(home)
+        self.assertEqual(os.path.exists(home_marker), existed_before)
+
     def test_diagnostics_helpers_return_valid_status(self) -> None:
         for item in (check_cifs_utils(), check_keyutils_dfs()):
             self.assertIn(item.status, ("ok", "warn", "error", "info"))

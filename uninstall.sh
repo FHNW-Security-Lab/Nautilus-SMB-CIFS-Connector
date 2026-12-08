@@ -50,6 +50,7 @@ run_root rm -f /usr/local/bin/nautilus-smb-gui
 run_root rm -f /usr/local/bin/nautilus-smb-automount
 run_root rm -f /usr/share/polkit-1/actions/io.github.nautilus_smb.policy
 run_root rm -f /etc/polkit-1/rules.d/49-nautilus-smb.rules
+run_root rm -f /usr/lib/systemd/system-sleep/nautilus-smb
 
 echo "==> Removing Nautilus extension and desktop entry..."
 rm -f "$TARGET_HOME/.local/share/nautilus-python/extensions/nautilus_smb_extension.py"

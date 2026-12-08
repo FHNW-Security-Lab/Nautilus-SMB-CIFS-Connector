@@ -1,0 +1,67 @@
+#!/bin/sh
+# Systemd sleep failsafe hook for Nautilus SMB/DFS Share Manager.
+# Ensures no managed bindfs (FUSE) or backing CIFS/DFS mounts remain attached
+# when the kernel enters suspend/hibernate, preventing:
+#   1. FUSE task-freeze deadlocks (e.g. localsearch-3 waiting in __fuse_simple_request)
+#   2. Stale CIFS Filesystems sync hangs after NetworkManager tears down VPN.
+
+set -eu
+
+[ "${1:-}" = "pre" ] || exit 0
+
+/usr/bin/python3 -I - <<'PY' || true
+import os
+import re
+import shutil
+import subprocess
+
+OCTAL_RE = re.compile(r"\\([0-7]{3})")
+MARKER = "/.local/share/nautilus-smb/mounts/"
+UMOUNT = shutil.which("umount") or "/usr/bin/umount"
+
+
+def unescape(value: str) -> str:
+    return OCTAL_RE.sub(lambda m: chr(int(m.group(1), 8)), value)
+
+
+bindfs_entries = []  # (mount_point, minor_dev)
+cifs_entries = []    # mount_point
+
+try:
+    with open("/proc/self/mountinfo", "r", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            sep = line.find(" - ")
+            if sep == -1:
+                continue
+            left = line[:sep].split(" ")
+            right = line[sep + 3 :].split(" ")
+            if len(left) < 6 or len(right) < 3:
+                continue
+            dev_pair = left[2]
+            mp = os.path.normpath(unescape(left[4]))
+            fstype = unescape(right[0])
+            src = os.path.normpath(unescape(right[1]))
+
+            if fstype in ("fuse.bindfs", "bindfs") and MARKER in src:
+                minor = dev_pair.split(":", 1)[1] if ":" in dev_pair else ""
+                bindfs_entries.append((mp, minor))
+            elif fstype in ("cifs", "smb3") and MARKER in mp:
+                cifs_entries.append(mp)
+except OSError:
+    raise SystemExit(0)
+
+# 1. Abort any stuck FUSE connection and detach managed bindfs mounts first.
+for mp, minor in sorted(set(bindfs_entries), key=lambda item: (item[0].count("/"), len(item[0])), reverse=True):
+    if minor.isdigit():
+        abort_path = f"/sys/fs/fuse/connections/{minor}/abort"
+        try:
+            with open(abort_path, "w", encoding="ascii") as af:
+                af.write("1")
+        except OSError:
+            pass
+    subprocess.run([UMOUNT, "-l", mp], check=False, timeout=5)
+
+# 2. Detach backing CIFS + nested DFS submounts deepest-first.
+for mp in sorted(set(cifs_entries), key=lambda p: (p.count("/"), len(p)), reverse=True):
+    subprocess.run([UMOUNT, "-l", mp], check=False, timeout=5)
+PY

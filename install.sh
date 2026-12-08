@@ -162,6 +162,12 @@ else
     run_root rm -f /etc/polkit-1/rules.d/49-nautilus-smb.rules
 fi
 
+echo "==> Installing systemd sleep failsafe hook to /usr/lib/systemd/system-sleep/nautilus-smb"
+run_root install -d -m 0755 /usr/lib/systemd/system-sleep
+run_root install -m 0755 -o root -g root \
+    "$REPO_DIR/data/nautilus-smb-sleep.sh.in" \
+    /usr/lib/systemd/system-sleep/nautilus-smb
+
 EXT_DIR="$TARGET_HOME/.local/share/nautilus-python/extensions"
 APP_DIR="$TARGET_HOME/.local/share/applications"
 SYSTEMD_USER_DIR="$TARGET_HOME/.config/systemd/user"

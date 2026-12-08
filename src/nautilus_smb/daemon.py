@@ -19,13 +19,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import logging
+import os
 import signal
 import socket
 import threading
 import time
 from typing import Callable
 
-from .client import SmbClient, can_mount_silently, can_unmount_silently
+from .client import SmbClient, can_mount_silently, can_unmount_silently, ensure_trackerignore
 from .models import MountInfo, ShareProfile
 from .mounts import is_bindfs_mounted, is_mounted, list_bindfs_projections, list_cifs_mounts
 
@@ -91,6 +92,7 @@ class AutoMountController:
         can_silent_mount_fn: Callable[[], bool] = can_mount_silently,
         can_silent_umount_fn: Callable[[], bool] | None = None,
         list_mounts_fn: Callable[[], list[MountInfo]] = list_cifs_mounts,
+        list_bindfs_fn: Callable[[], dict[str, str]] = list_bindfs_projections,
         probe_timeout: float = 1.5,
         offline_confirm_delay: float = 1.5,
         sleep_fn: Callable[[float], None] = time.sleep,
@@ -107,6 +109,7 @@ class AutoMountController:
             can_unmount_silently if can_silent_mount_fn is can_mount_silently else can_silent_mount_fn
         )
         self._list_mounts = list_mounts_fn
+        self._list_bindfs = list_bindfs_fn
         self._probe_timeout = probe_timeout
         self._offline_confirm_delay = offline_confirm_delay
         self._sleep = sleep_fn
@@ -116,6 +119,88 @@ class AutoMountController:
         # any lightweight watchdog or server-reboot backoff timer is needed at all.
         self.has_monitored_mounts: bool = False
         self.has_dns_up_tcp_down: bool = False
+
+    def ensure_trackerignore_markers(self) -> None:
+        """Ensure .trackerignore exists in managed mount parent dirs (stops localsearch-3 FUSE crawls)."""
+        mounts_root = os.path.join(
+            os.path.expanduser("~"), ".local", "share", "nautilus-smb", "mounts"
+        )
+        if os.path.isdir(mounts_root):
+            ensure_trackerignore(mounts_root)
+        for prof in self.client.store.load():
+            parent = os.path.dirname(prof.resolved_mount_point())
+            if os.path.isdir(parent):
+                ensure_trackerignore(parent)
+
+    def detach_all_for_sleep(self) -> list[tuple[str, str]]:
+        """Cleanly lazy-detach all managed bindfs + CIFS mounts right before system suspend.
+
+        Prevents kernel freezer deadlocks (processes waiting on frozen FUSE bindfs)
+        and prevents kernel Filesystems sync hangs when VPN drops before sleep.
+        Does NOT mark manual_disconnect so shares silently reconnect on wake.
+        """
+        outcomes: list[tuple[str, str]] = []
+        active_mounts = self._list_mounts()
+        projs = self._list_bindfs()
+        profiles = self.client.store.load()
+
+        detached_targets: set[str] = set()
+
+        # 1. Detach all active saved profiles (without setting manual_disconnect).
+        for prof in profiles:
+            mounted_mp = _find_profile_active_mount(prof, active_mounts)
+            shortcut = prof.shortcut_path()
+            has_bindfs = bool(shortcut and shortcut in projs)
+            if mounted_mp is None and not has_bindfs:
+                continue
+
+            target = shortcut if has_bindfs else mounted_mp
+            assert target is not None
+            detached_targets.add(target)
+            if mounted_mp:
+                detached_targets.add(mounted_mp)
+
+            res = self.client.unmount_path(
+                target,
+                lazy=True,
+                mark_manual=False,
+                non_interactive=True,
+            )
+            status = "detached_for_sleep" if res.ok else "sleep_detach_failed"
+            if res.ok:
+                logger.info("Detached '%s' (%s) before system suspend.", prof.name, target)
+            else:
+                logger.warning("Pre-sleep detach failed for '%s': %s", prof.name, res.message)
+            outcomes.append((prof.id, status))
+
+        # 2. Catch any remaining nautilus-smb hidden CIFS or bindfs mounts not in profiles.
+        marker = "/.local/share/nautilus-smb/mounts/"
+        for vis_mp, src_mp in projs.items():
+            if marker in src_mp and vis_mp not in detached_targets and src_mp not in detached_targets:
+                res = self.client.unmount_path(
+                    vis_mp,
+                    lazy=True,
+                    mark_manual=False,
+                    non_interactive=True,
+                )
+                detached_targets.add(vis_mp)
+                detached_targets.add(src_mp)
+                outcomes.append((vis_mp, "detached_for_sleep" if res.ok else "sleep_detach_failed"))
+
+        for m in active_mounts:
+            if not m.is_submount and marker in m.mount_point and m.mount_point not in detached_targets:
+                res = self.client.unmount_path(
+                    m.mount_point,
+                    lazy=True,
+                    mark_manual=False,
+                    non_interactive=True,
+                )
+                detached_targets.add(m.mount_point)
+                outcomes.append((m.mount_point, "detached_for_sleep" if res.ok else "sleep_detach_failed"))
+
+        self.has_monitored_mounts = False
+        self.has_dns_up_tcp_down = False
+        return outcomes
 
     def handle_external_eject(self, ejected_path: str) -> str:
         """Clean up hidden backing CIFS mount when user clicks Nautilus's native eject button."""
@@ -345,6 +430,69 @@ class AutoMountDaemon:
         self._net_monitor = None
         self._volume_monitor = None
         self._system_bus = None
+        self._sleep_inhibitor_fd: int | None = None
+        self._sleeping: bool = False
+
+    def _acquire_sleep_inhibitor(self) -> None:
+        """Hold a logind sleep delay inhibitor so we can cleanly detach FUSE/CIFS before suspend."""
+        if self._sleep_inhibitor_fd is not None or self._system_bus is None:
+            return
+        try:
+            from gi.repository import Gio, GLib
+
+            res, fd_list = self._system_bus.call_with_unix_fd_list_sync(
+                "org.freedesktop.login1",
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+                "Inhibit",
+                GLib.Variant(
+                    "(ssss)",
+                    (
+                        "sleep",
+                        "Nautilus SMB/DFS",
+                        "Detach SMB/CIFS mounts before suspend",
+                        "delay",
+                    ),
+                ),
+                GLib.VariantType("(h)"),
+                Gio.DBusCallFlags.NONE,
+                3000,
+                None,
+                None,
+            )
+            idx = res.unpack()[0]
+            self._sleep_inhibitor_fd = fd_list.get(idx)
+            logger.debug("Acquired logind sleep delay inhibitor (fd=%d).", self._sleep_inhibitor_fd)
+        except Exception as exc:
+            logger.debug("Could not acquire sleep delay inhibitor: %s", exc)
+
+    def _release_sleep_inhibitor(self) -> None:
+        fd = self._sleep_inhibitor_fd
+        self._sleep_inhibitor_fd = None
+        if fd is not None:
+            try:
+                os.close(fd)
+                logger.debug("Released logind sleep delay inhibitor.")
+            except OSError:
+                pass
+
+    def _cancel_timers(self) -> None:
+        from gi.repository import GLib
+
+        if self._debounce_source_id is not None:
+            GLib.source_remove(self._debounce_source_id)
+            self._debounce_source_id = None
+        if self._watchdog_source_id is not None:
+            GLib.source_remove(self._watchdog_source_id)
+            self._watchdog_source_id = None
+
+    def _prepare_for_sleep_worker(self) -> None:
+        try:
+            self.controller.detach_all_for_sleep()
+        except Exception as exc:  # pragma: no cover - defensive guard
+            logger.debug("Pre-sleep detach error: %s", exc)
+        finally:
+            self._release_sleep_inhibitor()
 
     def _schedule_reconcile(
         self,
@@ -355,9 +503,14 @@ class AutoMountDaemon:
     ) -> None:
         from gi.repository import GLib
 
+        if self._sleeping:
+            return
+
         delay = self._debounce_seconds if delay_seconds is None else delay_seconds
 
         def _arm() -> bool:
+            if self._sleeping:
+                return GLib.SOURCE_REMOVE
             if reset_backoff:
                 self._recovery_backoff_seconds = 15
             if self._debounce_source_id is not None:
@@ -376,6 +529,9 @@ class AutoMountDaemon:
         if self._watchdog_source_id is not None:
             GLib.source_remove(self._watchdog_source_id)
             self._watchdog_source_id = None
+
+        if self._sleeping:
+            return GLib.SOURCE_REMOVE
 
         if self.controller.has_monitored_mounts:
             self._recovery_backoff_seconds = 15
@@ -467,7 +623,13 @@ class AutoMountDaemon:
                     going_to_sleep = bool(params.unpack()[0])
                 except Exception:
                     going_to_sleep = False
-                if not going_to_sleep:
+                if going_to_sleep:
+                    self._sleeping = True
+                    self._cancel_timers()
+                    threading.Thread(target=self._prepare_for_sleep_worker, daemon=True).start()
+                else:
+                    self._sleeping = False
+                    self._acquire_sleep_inhibitor()
                     self._schedule_reconcile("system-resume", delay_seconds=3)
 
             for sender, iface, member, obj_path, cb in (
@@ -489,6 +651,8 @@ class AutoMountDaemon:
                     cb,
                 )
                 self._subscriptions.append(sub_id)
+
+            self._acquire_sleep_inhibitor()
         except Exception as exc:
             logger.debug("System D-Bus subscription warning: %s", exc)
 
@@ -521,12 +685,16 @@ class AutoMountDaemon:
             self._volume_monitor = Gio.VolumeMonitor.get()
 
             def _on_mount_removed(_mon, mount) -> None:
+                if self._sleeping:
+                    return
                 root = mount.get_root()
                 path = root.get_path() if root else None
                 if not path:
                     return
 
                 def _delayed_cleanup() -> bool:
+                    if self._sleeping:
+                        return GLib.SOURCE_REMOVE
                     threading.Thread(
                         target=self.controller.handle_external_eject,
                         args=(path,),
@@ -555,9 +723,13 @@ class AutoMountDaemon:
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, _quit)
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, _quit)
 
+        self.controller.ensure_trackerignore_markers()
         self._schedule_reconcile("startup", delay_seconds=self._startup_delay_seconds)
-        logger.info("Nautilus SMB auto-connect daemon started (event-driven, zero polling).")
-        self._loop.run()
+        logger.info("Nautilus SMB auto-connect daemon started (event-driven, suspend-safe).")
+        try:
+            self._loop.run()
+        finally:
+            self._release_sleep_inhibitor()
         return 0
 
 

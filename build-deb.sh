@@ -24,6 +24,7 @@ install -d -m 0755 \
     "$STAGE_DIR/usr/bin" \
     "$STAGE_DIR/usr/libexec" \
     "$STAGE_DIR/usr/lib/python3/dist-packages/nautilus_smb" \
+    "$STAGE_DIR/usr/lib/systemd/system-sleep" \
     "$STAGE_DIR/usr/lib/systemd/user" \
     "$STAGE_DIR/usr/share/applications" \
     "$STAGE_DIR/usr/share/doc/$PKG_NAME" \
@@ -87,6 +88,10 @@ install -m 0644 \
 sed 's|@BINDIR@|/usr/bin|g' "$REPO_DIR/data/nautilus-smb-automount.service.in" \
     >"$STAGE_DIR/usr/lib/systemd/user/nautilus-smb-automount.service"
 chmod 0644 "$STAGE_DIR/usr/lib/systemd/user/nautilus-smb-automount.service"
+
+install -m 0755 \
+    "$REPO_DIR/data/nautilus-smb-sleep.sh.in" \
+    "$STAGE_DIR/usr/lib/systemd/system-sleep/nautilus-smb"
 
 # 6. Documentation, copyright, and compressed Debian changelog.
 install -m 0644 "$REPO_DIR/README.md" "$STAGE_DIR/usr/share/doc/$PKG_NAME/README.md"

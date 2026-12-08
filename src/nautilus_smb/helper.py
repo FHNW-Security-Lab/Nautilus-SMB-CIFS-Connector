@@ -310,6 +310,18 @@ def _ensure_mount_dir(mount_point: str, root: str, uid: int, gid: int, user_home
                 os.makedirs(root, mode=0o700, exist_ok=True)
                 os.chown(root, uid, gid)
 
+    # Mark the managed mount root directory with .trackerignore so GNOME's
+    # localsearch-3 / Tracker indexer never crawls mounted remote shares.
+    if not root.startswith("/run/media/"):
+        marker = os.path.join(root, ".trackerignore")
+        try:
+            if not os.path.lexists(marker):
+                fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                os.close(fd)
+                os.chown(marker, uid, gid)
+        except OSError:
+            pass
+
     rel = os.path.relpath(mount_point, root)
     current = root
     for seg in rel.split(os.sep):

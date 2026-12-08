@@ -237,6 +237,7 @@ class TestAutoMountController(unittest.TestCase):
             reachability_probe=lambda _h, _p, _t: True,
             can_silent_mount_fn=lambda: True,
             list_mounts_fn=lambda: live,
+            list_bindfs_fn=lambda: {},
             offline_confirm_delay=0,
         )
         self.assertEqual(controller.reconcile_once(), [("srv-a", "already_mounted")])
@@ -335,6 +336,7 @@ class TestAutoMountController(unittest.TestCase):
             reachability_probe=lambda _h, _p, _t: True,
             can_silent_mount_fn=lambda: True,
             list_mounts_fn=lambda: live,
+            list_bindfs_fn=lambda: {},
             offline_confirm_delay=0,
         )
         # User clicks native eject in Files -> bindfs at `shortcut` is gone while `hidden` CIFS remains.
@@ -351,6 +353,26 @@ class TestAutoMountController(unittest.TestCase):
             offline_confirm_delay=0,
         )
         self.assertEqual(controller_done.handle_external_eject(shortcut), "already_cleaned")
+
+    def test_detach_all_for_sleep_detaches_without_manual_flag(self) -> None:
+        self.store.upsert(self.prof_a)
+        hidden = self.prof_a.hidden_mount_point()
+        live = parse_mountinfo(f"10 1 0:50 / {hidden} rw - cifs //a.corp.example.com/Data rw\n")
+
+        controller = AutoMountController(
+            client=self.client,
+            reachability_probe=lambda _h, _p, _t: True,
+            can_silent_mount_fn=lambda: True,
+            list_mounts_fn=lambda: live,
+            list_bindfs_fn=lambda: {},
+            offline_confirm_delay=0,
+        )
+        outcomes = controller.detach_all_for_sleep()
+        self.assertEqual(outcomes, [("srv-a", "detached_for_sleep")])
+        self.assertEqual(self.client.unmount_calls, [(hidden, True, False, True)])
+        # Must NOT mark manual_disconnect so shares silently reconnect on wake.
+        self.assertEqual(self.store.get_manual_disconnects(), set())
+        self.assertFalse(controller.has_monitored_mounts)
 
 
 if __name__ == "__main__":
