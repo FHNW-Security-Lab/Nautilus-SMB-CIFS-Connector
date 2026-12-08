@@ -45,6 +45,7 @@ class TestGuiAndPackagingSmoke(unittest.TestCase):
         unit_path = REPO_ROOT / "data" / "nautilus-smb-automount.service.in"
         text = unit_path.read_text(encoding="utf-8")
         self.assertIn("ExecStart=@BINDIR@/nautilus-smb-automount", text)
+        self.assertIn("KillMode=process", text)
         self.assertIn("WantedBy=graphical-session.target", text)
 
     def test_shell_scripts_syntax_valid(self) -> None:

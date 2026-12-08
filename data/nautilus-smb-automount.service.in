@@ -7,6 +7,7 @@ After=graphical-session.target network.target
 [Service]
 Type=simple
 ExecStart=@BINDIR@/nautilus-smb-automount
+KillMode=process
 Restart=on-failure
 RestartSec=10
 Nice=10

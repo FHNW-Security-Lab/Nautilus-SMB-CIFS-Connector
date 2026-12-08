@@ -36,7 +36,12 @@ class _FakeClient(SmbClient):
         super().__init__(store=store, keyring=keyring, helper_path="/nonexistent")
         self.mount_calls: list[tuple[str, str, bool]] = []
         self.unmount_calls: list[tuple[str, bool, bool, bool]] = []
+        self.reattach_calls: list[tuple[str, str]] = []
         self.next_result_by_id: dict[str, OperationResult] = {}
+
+    def ensure_visible_frontend(self, profile: ShareProfile, backing_mount: str) -> bool:
+        self.reattach_calls.append((profile.id, backing_mount))
+        return True
 
     def mount_profile(
         self,
@@ -230,8 +235,28 @@ class TestAutoMountController(unittest.TestCase):
         self.store.upsert(self.prof_a)
         self.keyring.set_password("srv-a", "//a.corp.example.com/Data", "Server A", "pw-alice")
         mp = self.prof_a.effective_mount_point()
+        shortcut = self.prof_a.shortcut_path()
         live = parse_mountinfo(f"10 1 0:50 / {mp} rw - cifs //a.corp.example.com/Data rw\n")
 
+        controller = AutoMountController(
+            client=self.client,
+            reachability_probe=lambda _h, _p, _t: True,
+            can_silent_mount_fn=lambda: True,
+            list_mounts_fn=lambda: live,
+            list_bindfs_fn=lambda: {shortcut: mp},
+            offline_confirm_delay=0,
+        )
+        self.assertEqual(controller.reconcile_once(), [("srv-a", "already_mounted")])
+        self.assertEqual(self.client.mount_calls, [])
+        self.assertEqual(self.client.unmount_calls, [])
+        self.assertEqual(self.client.reattach_calls, [])
+
+    def test_heals_missing_bindfs_frontend_when_hidden_cifs_is_mounted(self) -> None:
+        self.store.upsert(self.prof_a)
+        mp = self.prof_a.effective_mount_point()
+        live = parse_mountinfo(f"10 1 0:50 / {mp} rw - cifs //a.corp.example.com/Data rw\n")
+
+        # Hidden CIFS is mounted, but bindfs frontend vanished (e.g. after upgrade) -> auto-heals!
         controller = AutoMountController(
             client=self.client,
             reachability_probe=lambda _h, _p, _t: True,
@@ -240,9 +265,8 @@ class TestAutoMountController(unittest.TestCase):
             list_bindfs_fn=lambda: {},
             offline_confirm_delay=0,
         )
-        self.assertEqual(controller.reconcile_once(), [("srv-a", "already_mounted")])
-        self.assertEqual(self.client.mount_calls, [])
-        self.assertEqual(self.client.unmount_calls, [])
+        self.assertEqual(controller.reconcile_once(), [("srv-a", "reattached_frontend")])
+        self.assertEqual(self.client.reattach_calls, [("srv-a", mp)])
 
     def test_auto_detaches_lazily_when_vpn_drops_and_reconnects_when_back(self) -> None:
         self.store.upsert(self.prof_a)
@@ -276,6 +300,7 @@ class TestAutoMountController(unittest.TestCase):
     def test_brief_blip_does_not_flap_offline_disconnect(self) -> None:
         self.store.upsert(self.prof_a)
         mp = self.prof_a.effective_mount_point()
+        shortcut = self.prof_a.shortcut_path()
         live = parse_mountinfo(f"10 1 0:50 / {mp} rw - cifs //a.corp.example.com/Data rw\n")
 
         # First probe fails (brief Wi-Fi roam), confirmation probe succeeds!
@@ -286,6 +311,7 @@ class TestAutoMountController(unittest.TestCase):
             reachability_probe=lambda _h, _p, _t: next(responses),
             can_silent_mount_fn=lambda: True,
             list_mounts_fn=lambda: live,
+            list_bindfs_fn=lambda: {shortcut: mp},
             offline_confirm_delay=1.5,
             sleep_fn=slept.append,
         )

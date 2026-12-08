@@ -172,6 +172,7 @@ def _mount_bindfs(source: str, target: str, *, read_only: bool = False) -> tuple
             text=True,
             timeout=15,
             check=False,
+            start_new_session=True,
         )
         if proc.returncode == 0:
             return True, ""
@@ -392,6 +393,16 @@ class SmbClient:
             self.keyring.set_password(profile.id, parsed.unc, profile.name, password)
         elif not profile.remember_password:
             self.keyring.delete_password(profile.id)
+
+    def ensure_visible_frontend(self, profile: ShareProfile, backing_mount: str) -> bool:
+        """Ensure the single visible bindfs mount exists over a live hidden CIFS mount."""
+        shortcut = profile.shortcut_path()
+        if not shortcut or shortcut == backing_mount:
+            return True
+        ok_bindfs, _err = _mount_bindfs(backing_mount, shortcut, read_only=profile.read_only)
+        if ok_bindfs:
+            return True
+        return _ensure_shortcut_symlink(shortcut, backing_mount)
 
     def mount_profile(
         self,

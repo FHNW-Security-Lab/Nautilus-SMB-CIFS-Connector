@@ -252,6 +252,7 @@ class AutoMountController:
             return []
 
         active_mounts = self._list_mounts()
+        active_bindfs = self._list_bindfs()
         manual_disconnects = self.client.store.get_manual_disconnects()
         outcomes: list[tuple[str, str]] = []
         polkit_mount_ok: bool | None = None
@@ -262,14 +263,29 @@ class AutoMountController:
             if pid not in known_ids:
                 del self._auth_failed[pid]
 
+        def _heal_bindfs_if_missing(prof: ShareProfile, mp: str) -> bool:
+            """Re-attach bindfs if backing hidden CIFS is mounted but frontend vanished (e.g. after upgrade)."""
+            shortcut = prof.shortcut_path()
+            if (
+                prof.hide_dfs_mounts
+                and shortcut
+                and mp == prof.hidden_mount_point()
+                and shortcut not in active_bindfs
+            ):
+                if self.client.ensure_visible_frontend(prof, mp):
+                    logger.info("Re-attached single sidebar mount at %s for '%s'.", shortcut, prof.name)
+                    return True
+            return False
+
         for profile in profiles:
             mounted_mp = _find_profile_active_mount(profile, active_mounts)
 
-            # --- Case 1: Currently mounted -> detach cleanly if server became unreachable ---
+            # --- Case 1: Currently mounted -> heal missing bindfs or detach if offline ---
             if mounted_mp is not None:
                 self._auth_failed.pop(profile.id, None)
                 if not profile.auto_disconnect_offline:
-                    outcomes.append((profile.id, "already_mounted"))
+                    healed = _heal_bindfs_if_missing(profile, mounted_mp)
+                    outcomes.append((profile.id, "reattached_frontend" if healed else "already_mounted"))
                     continue
 
                 try:
@@ -281,7 +297,8 @@ class AutoMountController:
                 tcp_ok, dns_ok = self._detailed_probe(parsed.host, 445, self._probe_timeout)
                 if tcp_ok:
                     self.has_monitored_mounts = True
-                    outcomes.append((profile.id, "already_mounted"))
+                    healed = _heal_bindfs_if_missing(profile, mounted_mp)
+                    outcomes.append((profile.id, "reattached_frontend" if healed else "already_mounted"))
                     continue
 
                 # Confirm offline after a short grace delay so tiny Wi-Fi roams do not flap.
@@ -290,7 +307,8 @@ class AutoMountController:
                     tcp_ok, dns_ok = self._detailed_probe(parsed.host, 445, self._probe_timeout)
                     if tcp_ok:
                         self.has_monitored_mounts = True
-                        outcomes.append((profile.id, "already_mounted"))
+                        healed = _heal_bindfs_if_missing(profile, mounted_mp)
+                        outcomes.append((profile.id, "reattached_frontend" if healed else "already_mounted"))
                         continue
 
                 if polkit_umount_ok is None:
